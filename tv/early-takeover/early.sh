@@ -15,6 +15,9 @@ bindif(){ # src dst probe
 }
 D=/media/developer
 need_sm=0
+# 28: LG's devmode.service runs `chmod -R 777 /media/developer` at ~35 s every boot → mount its patched copy now (fast,
+# no file scan) so it re-locks our folders right after that chmod. The full check runs then and again as boot hook 28.
+[ -f /var/lib/webosbrew/init.d/28-perms-lock.sh ] && sh /var/lib/webosbrew/init.d/28-perms-lock.sh devmode && say "perms: devmode hook ready"
 # 34: WAM DevTools port 9998 only on 127.0.0.1 (LD_PRELOAD libbindlocal.so via a bind-mounted copy of LG's
 # webapp-mgr.sh). FIRST, because WebAppMgr starts at ~15.6 s and must see the patched start script.
 [ -f /var/lib/webosbrew/init.d/34-devtools-local.sh ] && { sh /var/lib/webosbrew/init.d/34-devtools-local.sh; say "bindlocal: $(tail -n 1 /tmp/myhome-sec.log 2>/dev/null)"; }

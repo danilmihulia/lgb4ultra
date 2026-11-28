@@ -36,6 +36,20 @@ Please report problems privately via GitHub's «Report a vulnerability» (Securi
   Casting from phones, AirPlay and the ThinQ app use other ports and are not affected. The browser helper still uses
   the port locally. Off: `touch /media/developer/myhome-sec/bindlocal.off` and reboot.
 
+- **Our files in `/media/developer` are writable by root only.** Root runs scripts and python from there at every boot
+  (and restarts some helpers every few seconds), but LG makes that folder world-writable: its `devmode.sh` runs
+  `chmod -R 777 /media/developer` at every boot, and its app installer sets every installed app folder to 777 — so
+  any process on the TV, with any user id, could have swapped one of those scripts and become root. Everything that
+  legitimately writes there (the Files service, the language helper, the programme guide, ad blocking) already runs
+  as root, so hook `tv/hooks/28-perms-lock.sh` makes our folders, our apps and Homebrew Channel's own folders
+  (its SSH server and root service run from there) `root:root` without group/other write, and sets the sticky bit
+  on the shared parent folders so nobody can rename a folder of ours and put a fake one in its place. LG's own entries
+  (`.ssh`, `jail_app.conf`, `tmp`, `log`, other apps) are left alone. It runs right after LG's `chmod` (a bind-mounted
+  copy of `devmode.sh` with one extra line, mounted from `early.sh` at ~13 s; the stock file is untouched), after
+  installing and as a boot hook; at boot the files are 777 for about 4 seconds. The original modes are saved in
+  `/media/developer/myhome-sec/perms-before.txt`. Off: `touch /media/developer/myhome-sec/perms.off`; undo:
+  `sh /media/developer/myhome-sec/perms-restore.sh`.
+
 ## Known open point
 
 - Nothing big that we know of. Root itself is still root: keep the TV behind your router (never port-forward to it),
