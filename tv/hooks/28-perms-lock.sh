@@ -10,7 +10,7 @@
 #    `chmod -R 777 /media/developer` at every boot → also run right after it (see the devmode.sh copy below).
 #  - sticky bit on the shared parents (/media/developer, apps, apps/usr, apps/usr/palm, …/applications, …/services,
 #    …/packages): nobody can rename/delete a root
-#    folder there and put a fake one in its place. Stock entries (.ssh, jail_app.conf, tmp, log, YouTube) untouched.
+#    folder there and put a fake one in its place. Stock entries (.ssh, jail_app.conf, tmp, log) untouched.
 # Original modes are saved once to /media/developer/myhome-sec/perms-before.txt.
 # Off: touch /media/developer/myhome-sec/perms.off.   Undo: sh /media/developer/myhome-sec/perms-restore.sh
 D=/media/developer
@@ -40,14 +40,18 @@ LIST="$D/myhome-home $D/myhome-saver $D/myhome-poweron $D/myhome-adblock $D/myho
  $D/.explorer-trash $D/perflog
  $P/applications/com.user.browser $P/applications/com.user.explorer $P/applications/com.user.iptv
  $P/packages/com.user.browser $P/packages/com.user.explorer $P/packages/com.user.iptv
- $P/applications/org.webosbrew.hbchannel $P/services/org.webosbrew.hbchannel.service $P/packages/org.webosbrew.hbchannel"
+ $P/applications/org.webosbrew.hbchannel $P/services/org.webosbrew.hbchannel.service $P/packages/org.webosbrew.hbchannel
+ $P/applications/youtube.leanback.v4 $P/packages/youtube.leanback.v4 $D/apps/var $D/apps/.scripts"
+# (2026-11-28) + YouTube (public group = can reach Homebrew's root exec, so its code must not be swappable) and the
+# installer's opkg database / scripts (appinstalld runs as root and reads them) — all written only by root.
 n=0
 for p in $LIST; do
   [ -e "$p" ] || continue
   bad=$(find "$p" \( ! -user 0 -o ! -group 0 -o -perm -0020 -o -perm -0002 \) ! -type l 2>/dev/null | head -1)
   [ -n "$bad" ] || continue
-  # one-time record of what it was (mode uid gid path) for perms-restore.sh; never overwritten
-  [ -f $B.done ] || find "$p" ! -type l -print0 2>/dev/null | xargs -0 stat -c '%a %u %g %n' >> $B
+  # one-time record of what it was (mode uid gid path) for perms-restore.sh; never overwritten. Per path, so paths
+  # added to LIST later also get their baseline (before: only the very first run recorded anything).
+  grep -q " $p\$" $B 2>/dev/null || find "$p" ! -type l -print0 2>/dev/null | xargs -0 stat -c '%a %u %g %n' >> $B
   chown -R -h root:root "$p"; chmod -R go-w "$p"; n=$((n+1))
 done
 [ -f $B ] && [ ! -f $B.done ] && [ $n -gt 0 ] && touch $B.done   # the first run that fixed something is the baseline
