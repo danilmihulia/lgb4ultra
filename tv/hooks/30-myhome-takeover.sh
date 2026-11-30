@@ -39,7 +39,11 @@ if [ -f /tmp/myhome-early-done ]; then
   # early.sh restarted the compositor + SAM at ~13 s; hook 36 then has nothing to do (and runs no watchdog),
   # so make sure a window is on screen: if nothing is in the foreground, launch our hub.
   fg=$(timeout 3 luna-send -n 1 -f luna://com.webos.surfacemanager/getForegroundAppInfo '{}' </dev/null 2>/dev/null | sed -n 's/.*"appId": *"\([^"]*\)".*/\1/p' | head -1)
-  if [ -z "$fg" ]; then echo "t=$(up)s no foreground -> launch home" >> "$LOG"; luna-send -n 1 luna://com.webos.applicationManager/launch '{"id":"com.webos.app.home"}' </dev/null >/dev/null 2>&1
+  # Woken by the PS5 (HDMI-CEC)? Never put the hub over it — early.sh's watchdog brings the PS5's HDMI up instead
+  # (2026-11-30: this launched the hub at ~42 s on a PS5 boot, the PS5 picture came only after it).
+  why=$(timeout 3 luna-send -n 1 luna://com.webos.service.tvpower/power/getPowerOnReason '{}' </dev/null 2>/dev/null | sed -n 's/.*"reason": *"\([^"]*\)".*/\1/p')
+  if [ -z "$fg" ] && [ "$why" = hdmiCec ]; then echo "t=$(up)s no foreground, but the PS5 woke the TV -> leave it to early.sh" >> "$LOG"
+  elif [ -z "$fg" ]; then echo "t=$(up)s no foreground -> launch home" >> "$LOG"; luna-send -n 1 luna://com.webos.applicationManager/launch '{"id":"com.webos.app.home"}' </dev/null >/dev/null 2>&1
   else echo "t=$(up)s foreground=$fg ok" >> "$LOG"; fi
   exit 0
 fi

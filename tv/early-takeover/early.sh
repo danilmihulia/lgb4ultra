@@ -29,6 +29,10 @@ if [ -f $D/myhome-keyfilter/myhome-keys.js ] && bindif $D/myhome-keyfilter/com.w
 fi
 # 37: alerts/toasts restyle + our USB card
 bindif $D/notif-patched /usr/lib/qml/SystemUI/Notification /Toast.qml && need_sm=1
+# Why was the TV switched on? hdmiCec = the PS5 woke it → after the compositor restart we bring the PS5's input up
+# ourselves right away (see the background part). Everything else of ours loads as usual (user: never LG's look).
+r0=$(timeout 3 luna-send -n 1 luna://com.webos.service.tvpower/power/getPowerOnReason '{}' </dev/null 2>/dev/null | sed -n 's/.*"reason": *"\([^"]*\)".*/\1/p')
+say "power-on reason: ${r0:-?}"
 # 38: HDMI no-signal → our saver, dark input banner
 # Restart the boot-restored (snapshot, stock QML) inputcommon now, before LG opens the last input (~17 s), so the
 # input shown at boot already runs our QML (no "PS5" banner at boot). [Test 2026-11-22: the PS5-black bug turned out
@@ -80,29 +84,53 @@ fi
     until timeout 2 luna-send -n 1 luna://com.webos.surfacemanager/getForegroundAppInfo '{}' </dev/null 2>/dev/null | grep -q 'returnValue": *true' || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
     sleep 1; say "compositor up (waited $i)"
   fi
+  # ---- Woken by the PS5 (HDMI-CEC): show its input as soon as the compositor is back. ----
+  # 2026-11-30: the compositor restart drops LG's input window and LG never re-opens it (picture only at ~50 s, after
+  # hook 30 launched the hub and a watchdog launched HDMI). Relaunching HDMI OVER LG's input app while it is starting
+  # left the PS5 black for the whole session → never launch while an input app (hdmiN / inputcommon) is in the
+  # foreground; launch only on an empty screen / hub / saver, and give each launch 6 s before trying again.
+  if [ "$r0" = hdmiCec ]; then
+    cec=1
+    port=$(grep -o 'Focus l.Addr([1-9][0-9]*), p.Addr([1-4]000)' /var/log/cecmessages 2>/dev/null | tail -1 | sed 's/.*p.Addr(\([1-4]\)000)/\1/')
+    want=com.webos.app.hdmi${port:-1}; k=0; sleep 2
+    while [ $k -lt 20 ]; do
+      fg=$(fgapp)
+      case "$fg" in com.webos.app.hdmi*|com.webos.app.inputcommon) say "foreground=$fg ok (PS5)"; break;; esac
+      if [ $((k % 3)) -eq 0 ]; then
+        say "foreground=${fg:-none} -> launch $want (PS5 woke the TV)"
+        luna-send -n 1 luna://com.webos.applicationManager/launch "{\"id\":\"$want\"}" </dev/null >/dev/null 2>&1
+      fi
+      sleep 2; k=$((k+1))
+    done
+  fi
   # Restarting SAM at ~14 s (before LG's boot sequence has launched the first app) left HDMI inputs (PS5) black for
   # the whole session (2026-11-22). Wait until LG's first app is on screen (bootd launches it ~17-20 s), max 30 s.
+  if [ "$cec" != 1 ]; then
   i=0
   until [ -n "$(fgapp)" ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
   if [ -e /var/lib/myhome/sam-restart ]; then   # old v2 path (SAM restart once the first app is up)
     sleep 2; systemctl --no-block restart sam.service; say "queued sam restart (first app up after ${i}s)"; sleep 4
   else
-    fg=$(fgapp); say "first app up after ${i}s: $fg"
-    # Woken by the PS5 (HDMI-CEC)? Then leave its input alone — no hub (same rule as the power-on watcher).
-    r=$(timeout 3 luna-send -n 1 luna://com.webos.service.tvpower/power/getPowerOnReason '{}' </dev/null 2>/dev/null | sed -n 's/.*"reason": *"\([^"]*\)".*/\1/p')
-    if [ "$r" = hdmiCec ]; then say "power-on reason hdmiCec -> keep the input, no hub"; exit 0; fi
+    fg=$(fgapp); say "first app up after ${i}s: $fg"; r=$r0
     # LG's first app is the last input (Live TV / HDMI). With no signal it pops LG's "Немає сигналу" box and then our
     # saver over everything until the hub is ready (~40 s) — close it; the boot logo / black stays until the hub.
-    case "$fg" in com.webos.app.inputcommon|com.webos.app.livetv|com.webos.app.hdmi*|com.webos.app.comp*|com.webos.app.av*)
+    [ "$cec" = 1 ] || case "$fg" in com.webos.app.inputcommon|com.webos.app.livetv|com.webos.app.hdmi*|com.webos.app.comp*|com.webos.app.av*)
       timeout 5 luna-send -n 1 luna://com.webos.applicationManager/closeByAppId "{\"id\":\"$fg\"}" </dev/null >/dev/null 2>&1; say "closed $fg (reason=$r)";;
     esac
   fi
-  # then our hub on top (LG would only bring its home much later, via last_input_handler)
-  j=0
+  fi   # not a PS5 (hdmiCec) power-on
+  # then our hub on top (LG would only bring its home much later, via last_input_handler) — not when the PS5 woke the TV
+  j=0; [ "$cec" = 1 ] && j=20
   while [ $j -lt 20 ]; do
     fg=$(fgapp); [ "$fg" = com.webos.app.home ] && { say "foreground=$fg ok"; break; }
     say "foreground=${fg:-none} -> launch home"; luna-send -n 1 luna://com.webos.applicationManager/launch '{"id":"com.webos.app.home"}' </dev/null >/dev/null 2>&1
     sleep 2; j=$((j+1))
   done
+  # Persistent copy of this boot (the /tmp logs are wiped by every boot; a black screen is usually noticed only later):
+  # our early log + LG's power-state changes. /media/developer/myhome-poweron/boots.log, last ~1500 lines.
+  sleep 20
+  H=/media/developer/myhome-poweron/boots.log
+  { echo "== boot $(date '+%F %T')"; cat "$LOG"; grep -E "onPowerStatusChange|Reason\(" /var/log/bootd.log 2>/dev/null | sed 's/^[A-Z]*( *//' | cut -c1-170; } >> $H 2>/dev/null
+  tail -n 1500 $H > $H.tmp 2>/dev/null && mv $H.tmp $H
 ) </dev/null >/dev/null 2>&1 &
 exit 0

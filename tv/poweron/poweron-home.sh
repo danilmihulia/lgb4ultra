@@ -113,15 +113,60 @@ cec_off_check(){
   say "cec: PS5 went to rest while on screen -> TV off (fg: $(fgapp))"
   luna-send -n 1 luna://com.webos.service.tvpower/power2/powerOff '{"reason":"remoteKey"}' </dev/null >/dev/null 2>&1
 }
+# PS5 woken with the controller while the TV is already on (2026-11-30: «ПС не открылась и было слайдшоу»): the PS5
+# asks the TV to show it (<Text View On>/<Image View On>), but our saver / hub stayed on top. If, 4 s later, the TV is
+# on and still shows our hub or saver, open the PS5's input (port = its CEC focus). An input already on screen
+# (hdmiN / inputcommon) is never touched (relaunching over it can leave the PS5 black). Boot is early.sh's job.
+cec_show_check(){
+  sleep 4
+  [ "$(cut -d. -f1 /proc/uptime)" -lt 90 ] && return
+  st=$(timeout 3 luna-send -n 1 luna://com.webos.service.tvpower/power/getPowerState '{}' </dev/null 2>/dev/null | sed -n 's/.*"state": *"\([^"]*\)".*/\1/p')
+  [ "$st" = Active ] || return
+  fg=$(fgapp)
+  case "$fg" in com.webos.app.home|com.webos.app.screensaver|"") ;; *) say "cec: source asks to be shown, fg=$fg -> leave"; return;; esac
+  port=$(grep -o 'Focus l.Addr([1-9][0-9]*), p.Addr([1-4]000)' /var/log/cecmessages 2>/dev/null | tail -1 | sed 's/.*p.Addr(\([1-4]\)000)/\1/')
+  # no CEC focus line yet → the input LG marks as active (getAllInputStatus "activate": true)
+  [ -n "$port" ] || port=$(timeout 3 luna-send -n 1 luna://com.webos.service.eim/getAllInputStatus '{}' </dev/null 2>/dev/null | tr -d ' \n' | grep -o '"activate":true,[^{}]*"appId":"com.webos.app.hdmi[1-4]"' | head -1 | sed 's/.*hdmi\([1-4]\)"/\1/')
+  [ -n "$port" ] || { say "cec: source asks to be shown, port unknown -> leave"; return; }
+  say "cec: source asks to be shown over ${fg:-nothing} -> open com.webos.app.hdmi$port"
+  luna-send -n 1 luna://com.webos.applicationManager/launch "{\"id\":\"com.webos.app.hdmi$port\"}" </dev/null >/dev/null 2>&1
+}
 ( while :; do
-    focus=""
+    # start from the CURRENT focus (2026-11-30: after a daemon restart, or when the PS5 became the source before this
+    # daemon started at ~33 s, focus was empty → «inactive source, focus= -> ignore» and the TV stayed on)
+    focus=$(grep -o 'Focus l.Addr([0-9]*)' /var/log/cecmessages 2>/dev/null | tail -1 | sed 's/.*(\([0-9]*\))/\1/')
     tail -n0 -F /var/log/cecmessages 2>/dev/null | while read -r l; do
       case "$l" in
         *"Focus l.Addr("*) focus=$(echo "$l" | sed -n 's/.*Focus l\.Addr(\([0-9]*\)).*/\1/p');;
         *"Undefined opcode(0x9D)"*) if [ "$focus" = 4 ]; then cec_off_check & else say "cec: inactive source, focus=$focus -> ignore"; fi;;
+        *" RX"[1-9A-E]"00D"|*" RX"[1-9A-E]"004") cec_show_check "$l" &;;   # <Text View On> / <Image View On>: «show me»
       esac
     done
     sleep 10   # log missing (very early boot) or tail ended
+  done ) &
+# Fallback (2026-11-30): sometimes the PS5 sends NOTHING when it goes to rest (it never announced itself as the active
+# source in that session, so no <Inactive Source> 0x9D). LG still tracks it: getAllInputStatus → HDMI_n
+# "hdmiSignalExist":false + SIMPLINK "cecPower":"Off". Same rule as above: TV switched on by the PS5 (hdmiCec), the PS5's
+# input (or the no-signal saver over it) was on screen, and the PS5 is off with no signal on 2 checks in a row (~5 s)
+# → TV off. A signal drop while gaming (mode switch) keeps cecPower "On", so it doesn't count.
+( n=0; lastfg=""
+  while :; do
+    sleep 3
+    st=$(timeout 3 luna-send -n 1 luna://com.webos.service.tvpower/power/getPowerState '{}' </dev/null 2>/dev/null | sed -n 's/.*"state": *"\([^"]*\)".*/\1/p')
+    [ "$st" = Active ] || { n=0; lastfg=""; continue; }
+    fg=$(fgapp); [ "$fg" = com.webos.app.screensaver ] || lastfg=$fg
+    case "$lastfg" in com.webos.app.hdmi*|com.webos.app.inputcommon) ;; *) n=0; continue;; esac
+    [ -e /media/developer/myhome-poweron/cecoff.off ] && { n=0; continue; }
+    port=$(grep -o 'Focus l.Addr(4), p.Addr([1-4]000)' /var/log/cecmessages 2>/dev/null | tail -1 | sed 's/.*p.Addr(\([1-4]\)000)/\1/')
+    e=$(timeout 3 luna-send -n 1 luna://com.webos.service.eim/getAllInputStatus '{}' </dev/null 2>/dev/null | tr -d ' \n' | sed 's/},{/}\n{/g' | grep "\"id\":\"HDMI_${port:-1}\"")
+    case "$e" in *'"hdmiSignalExist":false'*'"cecPower":"Off"'*) n=$((n+1));; *) n=0; continue;; esac
+    [ $n -ge 2 ] || continue
+    n=0
+    why=$(timeout 3 luna-send -n 1 luna://com.webos.service.tvpower/power/getPowerOnReason '{}' </dev/null 2>/dev/null | sed -n 's/.*"reason": *"\([^"]*\)".*/\1/p')
+    [ "$why" = hdmiCec ] || { say "ps5: off + no signal, but the TV was switched on by '$why' -> keep on"; lastfg=""; sleep 60; continue; }
+    say "ps5: off + no signal (no CEC message) -> TV off (fg: $fg)"
+    luna-send -n 1 luna://com.webos.service.tvpower/power2/powerOff '{"reason":"remoteKey"}' </dev/null >/dev/null 2>&1
+    sleep 20
   done ) &
 # «Канали» (com.user.iptv) replaces LG's Live TV everywhere (2026-11-22): whenever Live TV comes to the foreground
 # after boot (LG menus, keys, …), close it and open our IPTV app. Boot itself is handled by early.sh / guard.
