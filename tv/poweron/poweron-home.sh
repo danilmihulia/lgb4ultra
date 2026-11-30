@@ -99,6 +99,28 @@ priv_watch option '["thirdPartyCookie","hbbTvDeviceId"]'
 # (power-on reason hdmiCec), switch the TV off like the hub's «Вимкнути». TV switched on by the user (remote / hub)
 # or already on the hub/another input when the PS5 rests → nothing happens.
 # Off switch: touch /media/developer/myhome-poweron/cecoff.off
+# PS5 went to rest but the TV stays on (the user switched it on, user rule 2026-11-28) → back to OUR HUB instead of the
+# no-signal slideshow (user 2026-11-30: «сначала хаб, слайдшоу уже после бездействия по настройкам»). Only if the PS5's
+# input (or the no-signal saver over it) is on screen; the hub's own idle timer then brings the saver as usual.
+go_hub(){
+  f=$(fgapp)
+  case "$f" in com.webos.app.hdmi*|com.webos.app.inputcommon|com.webos.app.screensaver) ;; *) say "ps5 rest: fg=${f:-none} -> leave"; return;; esac
+  say "ps5 rest: TV stays on -> hub (was ${f})"
+  # 2026-11-30 (user: «хаб на секунду-две и сразу слайдшоу»): the PS5's input app, losing its signal, launches the
+  # no-signal saver right as the hub comes up. So close the input app first (LG starts it fresh on the next PS5 wake),
+  # then the hub, then for 8 s close the saver as soon as it shows up again.
+  for a in $(timeout 3 luna-send -n 1 -f luna://com.webos.surfacemanager/getForegroundAppInfo '{}' </dev/null 2>/dev/null | sed -n 's/.*"appId": *"\(com.webos.app.hdmi[1-4]\|com.webos.app.inputcommon\|com.webos.app.screensaver\)".*/\1/p'); do
+    timeout 5 luna-send -n 1 luna://com.webos.applicationManager/closeByAppId "{\"id\":\"$a\"}" </dev/null >/dev/null 2>&1
+  done
+  luna-send -n 1 luna://com.webos.applicationManager/launch '{"id":"com.webos.app.home"}' </dev/null >/dev/null 2>&1
+  t=0
+  while [ $t -lt 16 ]; do
+    if timeout 3 luna-send -n 1 -f luna://com.webos.surfacemanager/getForegroundAppInfo '{}' </dev/null 2>/dev/null | grep -q '"com.webos.app.screensaver"'; then
+      timeout 5 luna-send -n 1 luna://com.webos.applicationManager/closeByAppId '{"id":"com.webos.app.screensaver"}' </dev/null >/dev/null 2>&1 && say "ps5 rest: closed the no-signal saver over the hub"
+    fi
+    sleep 0.5; t=$((t+1))
+  done
+}
 cec_off_check(){
   sleep 1   # was 8 s: the user wants the TV off at once (no slideshow flash)
   [ -e /media/developer/myhome-poweron/cecoff.off ] && { say "cec: PS5 went to rest -> auto-off is paused (cecoff.off)"; return; }
@@ -109,7 +131,7 @@ cec_off_check(){
   # the session belongs to the PS5 only if the PS5 switched the TV on (user rule 2026-11-28): TV on first (remote,
   # hub, then PS5 via hub or controller) → the TV was not switched on for the PS5 → keep it on
   why=$(timeout 3 luna-send -n 1 luna://com.webos.service.tvpower/power/getPowerOnReason '{}' </dev/null 2>/dev/null | sed -n 's/.*"reason": *"\([^"]*\)".*/\1/p')
-  [ "$why" = "hdmiCec" ] || { say "cec: PS5 went to rest, but the TV was switched on by '$why' (not the PS5) -> keep on"; return; }
+  [ "$why" = "hdmiCec" ] || { say "cec: PS5 went to rest, but the TV was switched on by '$why' (not the PS5) -> keep on"; go_hub; return; }
   say "cec: PS5 went to rest while on screen -> TV off (fg: $(fgapp))"
   luna-send -n 1 luna://com.webos.service.tvpower/power2/powerOff '{"reason":"remoteKey"}' </dev/null >/dev/null 2>&1
 }
@@ -163,7 +185,7 @@ cec_show_check(){
     [ $n -ge 2 ] || continue
     n=0
     why=$(timeout 3 luna-send -n 1 luna://com.webos.service.tvpower/power/getPowerOnReason '{}' </dev/null 2>/dev/null | sed -n 's/.*"reason": *"\([^"]*\)".*/\1/p')
-    [ "$why" = hdmiCec ] || { say "ps5: off + no signal, but the TV was switched on by '$why' -> keep on"; lastfg=""; sleep 60; continue; }
+    [ "$why" = hdmiCec ] || { say "ps5: off + no signal, but the TV was switched on by '$why' -> keep on"; go_hub; lastfg=""; sleep 10; continue; }
     say "ps5: off + no signal (no CEC message) -> TV off (fg: $fg)"
     luna-send -n 1 luna://com.webos.service.tvpower/power2/powerOff '{"reason":"remoteKey"}' </dev/null >/dev/null 2>&1
     sleep 20
