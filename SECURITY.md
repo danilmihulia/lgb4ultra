@@ -11,6 +11,10 @@ Please report problems privately via GitHub's «Report a vulnerability» (Securi
   install apps you trust; a malicious app = full control of the TV.
 - **Blocked system updates** = no LG security fixes either. That is the price of keeping root. Keep the TV behind
   your router (never port-forward to it) and don't browse shady sites on the TV.
+  Homebrew Channel's block is applied at ~33 s into boot, but LG's update service starts at ~30 s and can still reach
+  the server first (we saw an "update available" notice that way). lgb4ultra therefore blocks the update servers
+  already at ~13 s (`tv/hooks/27-update-block.sh`, run from the early takeover) and adds two servers Homebrew's list
+  misses (`nsu.lge.com`, `snu-dev.lge.com`). Off: `touch /media/developer/myhome-sec/updateblock.off` + reboot.
 
 ## What lgb4ultra does
 

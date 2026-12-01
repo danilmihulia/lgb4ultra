@@ -19,7 +19,7 @@ const ask = q => flag('--yes') ? Promise.resolve(true) : new Promise(res => { co
   const out = tv.sh(`D=/media/developer
 # 1. nothing of ours starts at the next boot
 rm -f /var/systemd/system/env/criu_remove_img.env
-for h in 28-perms-lock 29-saver-takeover30-myhome-takeover 33-a11y-overlay-off 34-devtools-local 36-keyfilter-patch 37-notif-restyle 38-inputcommon-patch 40-maliit-restyle 41-poweron-home 42-adblock 43-browser; do rm -f /var/lib/webosbrew/init.d/$h.sh; done
+for h in 27-update-block 28-perms-lock 29-saver-takeover 30-myhome-takeover 33-a11y-overlay-off 34-devtools-local 36-keyfilter-patch 37-notif-restyle 38-inputcommon-patch 40-maliit-restyle 41-poweron-home 42-adblock 43-browser; do rm -f /var/lib/webosbrew/init.d/$h.sh; done
 touch $D/myhome-poweron/pwrkey.off $D/myhome-poweron/epg.off $D/myhome-adblock/adblock.off $D/myhome-browser/framegate.off 2>/dev/null
 # 2. stop our background scripts (match the python/sh command line only — never this ssh session)
 for p in $(pgrep -f myhome-poweron/; pgrep -f myhome-adblock/; pgrep -f myhome-browser/); do case "$(tr '\\0' ' ' </proc/$p/cmdline 2>/dev/null)" in python3*|/bin/sh*poweron-home.sh*|/bin/sh\\ -c\\ while*) kill $p 2>/dev/null;; esac; done

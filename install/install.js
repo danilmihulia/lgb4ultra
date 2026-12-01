@@ -154,6 +154,8 @@ done
 rm -rf /tmp/lgb4u-ipk /tmp/lgb4u-inst.log
 # security: our code folders + apps root-only (LG's app installer makes app folders world-writable; root runs these files)
 sh /var/lib/webosbrew/init.d/28-perms-lock.sh && echo "  permissions: our files writable by root only"
+# LG firmware updates would very likely remove root: update servers → 127.0.0.1 (hook 27; also from early.sh at boot)
+sh /var/lib/webosbrew/init.d/27-update-block.sh && grep -q "hook 27" /etc/hosts && echo "  LG firmware update servers blocked"
 # security: websites in the browser must not reach Homebrew Channel's root service (see SECURITY.md) — applied now,
 # not only at the next boot (hook 43 also starts the browser helper)
 sh /var/lib/webosbrew/init.d/43-browser.sh && echo "  browser + channels: no access to system services"
